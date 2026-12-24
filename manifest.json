@@ -1,12 +1,12 @@
 {
   "name": "yetipelis",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "scrapers": [
     {
       "id": "yetipelis",
       "name": "YetiPelis",
       "description": "yetipelis.com (series)",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "author": "danis",
       "supportedTypes": [
         "tv"
