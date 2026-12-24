@@ -1,15 +1,15 @@
 {
   "name": "yetipelis",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "scrapers": [
     {
       "id": "yetipelis",
       "name": "YetiPelis",
       "description": "yetipelis.com (series)",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "author": "danis",
       "supportedTypes": [
-        "tv"
+        "movie, tv"
       ],
       "filename": "providers/yetipelis.js",
       "enabled": true,
