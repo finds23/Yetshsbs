@@ -13,7 +13,7 @@
  * Poner DEBUG = false cuando todo funcione.
  */
 
-var VERSION = "1.0.0";
+var VERSION = "1.0.1";
 var DEBUG = true;
 
 var BASE_URL = "https://yetipelis.com";
@@ -228,10 +228,38 @@ async function getPass(t, pageUrl) {
   return j.pass;
 }
 
+// La pagina pide /video con estos parametros extra; /servers no los incluye.
+// Intentos: A = con extras, B = sin extras, C = con extras y solo User-Agent (sin Referer/Origin)
+var EXTRA_PARAMS = "&r=1&gap=1&nr=1&nv=1";
+var MIN_HEADERS = { "User-Agent": UA, "Accept": "*/*" };
+async function fetchVideo(server, tag) {
+  var withExtra = server.video.indexOf("&r=1") === -1 ? server.video + EXTRA_PARAMS : server.video;
+  var intentos = [
+    { n: "A", url: withExtra, h: API_HEADERS },
+    { n: "B", url: server.video, h: API_HEADERS },
+    { n: "C", url: withExtra, h: MIN_HEADERS }
+  ];
+  if (withExtra === server.video) intentos = [intentos[0], intentos[2]];
+  for (var i = 0; i < intentos.length; i++) {
+    var it = intentos[i];
+    try {
+      var r = await fetch(it.url, { headers: it.h, redirect: "follow" });
+      var body = await r.text();
+      if (r.ok) { ok("SERVIDOR", tag + " intento " + it.n + " ok"); return body; }
+      trace("SERVIDOR", tag + " " + it.n + ": HTTP " + r.status + " " + String(body).slice(0, 70));
+    } catch (e) {
+      trace("SERVIDOR", tag + " " + it.n + ": " + shortErr(e));
+    }
+  }
+  fail("SERVIDOR", tag + " (" + server.mode + "): fallaron todos los intentos (A=con extras, B=sin extras, C=encabezados minimos)");
+  return null;
+}
+
 async function resolveServer(server) {
   var tag = "S" + server.n;
   try {
-    var txt = await fetchRaw(server.video, API_HEADERS);
+    var txt = await fetchVideo(server, tag);
+    if (txt === null) return null;
     var url = null, tipo = server.type;
     try {
       var j = JSON.parse(txt);
