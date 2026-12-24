@@ -1,0 +1,25 @@
+{
+  "name": "yetipelis",
+  "version": "1.0.0",
+  "scrapers": [
+    {
+      "id": "yetipelis",
+      "name": "YetiPelis",
+      "description": "yetipelis.com (series)",
+      "version": "1.0.0",
+      "author": "danis",
+      "supportedTypes": [
+        "tv"
+      ],
+      "filename": "providers/yetipelis.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "",
+      "contentLanguage": [
+        "es"
+      ]
+    }
+  ]
+}
