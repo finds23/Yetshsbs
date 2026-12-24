@@ -1,19 +1,20 @@
 /**
  * YetiPelis (yetipelis.com) - plugin para Nuvio
- * Solo SERIES (para peliculas devuelve vacio: falta captura).
+ * Series y peliculas.
  *
  * Flujo (sacado de la captura del marcador):
  *  1. TMDB -> titulo -> slug -> pagina /series/<slug>/season/S/episode/E
  *  2. En el HTML: /api/player-pass?t=tv:<tmdb>:<token>
  *  3. GET /api/player-pass?t=...  -> {"ok":true,"pass":"v1....","ttl":600}
  *  4. GET api-encrypted.moviemaster.lat/servers?tmdb&type=tv&season&episode&pass=  -> lista de servidores
+ *     Peliculas: pagina /movie/<slug>-<anio>, token movie:<tmdb>:<token> y type=movie (sin temporada)
  *  5. GET <servidor.video> -> {"type":"hls","url":"https://px1.moviemaster.lat/n/....m3u8"}
  *
  * MODO DIAGNOSTICO: con DEBUG = true se agrega una tarjeta "DIAGNOSTICO" con cada paso.
  * Poner DEBUG = false cuando todo funcione.
  */
 
-var VERSION = "1.0.1";
+var VERSION = "1.1.0";
 var DEBUG = true;
 
 var BASE_URL = "https://yetipelis.com";
@@ -72,17 +73,17 @@ function decodeEntities(s) {
   return String(s).replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
-// Devuelve el valor de t ("tv:80968:AVJ0...") que corresponde al tmdbId pedido
-function extractPassToken(html, tmdbId) {
+// Devuelve el valor de t ("tv:80968:AVJ0..." o "movie:12620:77YI...") del tmdbId pedido
+function extractPassToken(html, tmdbId, kind) {
   var re = /player-pass\?t=([^&"'\s<>\\]+)/g;
   var m, first = null;
   while ((m = re.exec(String(html || ""))) !== null) {
     var t;
     try { t = decodeURIComponent(m[1]); } catch (e) { t = m[1]; }
     if (!first) first = t;
-    if (t.indexOf("tv:" + tmdbId + ":") === 0) return t;
+    if (t.indexOf((kind || "tv") + ":" + tmdbId + ":") === 0) return t;
   }
-  return null; // si ninguno coincide con el tmdbId, mejor no arriesgar otra serie
+  return null; // si ninguno coincide con el tmdbId, mejor no arriesgar otro titulo
 }
 
 // Enlaces /series/<slug> encontrados en una pagina de busqueda
@@ -111,6 +112,16 @@ function parseServers(json) {
       q: s.q && s.q.length ? s.q[0] : null,
       video: decodeEntities(s.video)
     });
+  }
+  return out;
+}
+
+// Enlaces /movie/<slug> encontrados en una pagina de busqueda
+function extractMovieSlugs(html) {
+  var re = /href=["']?(?:https?:\/\/yetipelis\.com)?\/movie\/([a-z0-9-]+)(?=["'\/?#\s>])/gi;
+  var out = [], m;
+  while ((m = re.exec(String(html || ""))) !== null) {
+    if (out.indexOf(m[1]) === -1) out.push(m[1]);
   }
   return out;
 }
@@ -221,6 +232,71 @@ async function findEpisodePage(tmdbId, season, episode, names) {
   return null;
 }
 
+// Titulos (es-MX, en-US, original) y anios de una pelicula
+async function getMovieInfo(tmdbId) {
+  var names = [], years = [];
+  var langs = ["es-MX", "en-US"];
+  for (var i = 0; i < langs.length; i++) {
+    try {
+      var txt = await fetchRaw(TMDB_BASE_URL + "/movie/" + tmdbId + "?api_key=" + TMDB_API_KEY + "&language=" + langs[i], { "User-Agent": UA, "Accept": "application/json" });
+      var j = JSON.parse(txt);
+      if (j.title && names.indexOf(j.title) === -1) names.push(j.title);
+      if (j.original_title && names.indexOf(j.original_title) === -1) names.push(j.original_title);
+      var y = String(j.release_date || "").slice(0, 4);
+      if (y && years.indexOf(y) === -1) years.push(y);
+    } catch (e) {
+      trace("TMDB", langs[i] + ": " + shortErr(e));
+    }
+  }
+  return { names: names, years: years };
+}
+
+// Busca la pagina de la pelicula y saca el token t. Devuelve { t, pageUrl } o null
+async function findMoviePage(tmdbId, info) {
+  var slugs = [];
+  function addSlug(s) { if (s && slugs.indexOf(s) === -1) slugs.push(s); }
+  info.names.forEach(function (n) {
+    var base = slugify(n);
+    if (!base) return;
+    info.years.forEach(function (y) { addSlug(base + "-" + y); });
+  });
+  info.names.forEach(function (n) { addSlug(slugify(n)); }); // respaldo sin anio
+  slugs = slugs.slice(0, 6);
+  trace("BUSQUEDA", "slugs: " + (slugs.join(", ") || "(ninguno)"));
+
+  async function probe(slug) {
+    var pageUrl = BASE_URL + "/movie/" + slug;
+    try {
+      var html = await fetchRaw(pageUrl, Object.assign({ "Referer": BASE_URL + "/" }, PAGE_HEADERS));
+      var t = extractPassToken(html, tmdbId, "movie");
+      if (t) return { t: t, pageUrl: pageUrl };
+      trace("BUSQUEDA", slug + ": pagina ok pero sin token de tmdb " + tmdbId);
+    } catch (e) {
+      trace("BUSQUEDA", slug + ": " + shortErr(e));
+    }
+    return null;
+  }
+
+  var results = await Promise.all(slugs.map(probe));
+  for (var i = 0; i < results.length; i++) if (results[i]) { ok("BUSQUEDA", "slug " + slugs[i]); return results[i]; }
+
+  // Respaldo: buscador del sitio, primero los enlaces que terminan en el anio
+  for (var k = 0; k < Math.min(info.names.length, 3); k++) {
+    try {
+      var sh = await fetchRaw(BASE_URL + "/search?q=" + encodeURIComponent(info.names[k]), Object.assign({ "Referer": BASE_URL + "/" }, PAGE_HEADERS));
+      var all = extractMovieSlugs(sh).filter(function (s) { return slugs.indexOf(s) === -1; });
+      var sameYear = all.filter(function (s) { return info.years.indexOf(s.slice(-4)) !== -1; });
+      var found = sameYear.concat(all.filter(function (s) { return sameYear.indexOf(s) === -1; })).slice(0, 4);
+      trace("BUSQUEDA", "buscador '" + info.names[k] + "': " + (found.join(", ") || "sin enlaces /movie/"));
+      var res = await Promise.all(found.map(probe));
+      for (var r = 0; r < res.length; r++) if (res[r]) { ok("BUSQUEDA", "slug " + found[r] + " (buscador)"); return res[r]; }
+    } catch (e2) {
+      trace("BUSQUEDA", "buscador: " + shortErr(e2));
+    }
+  }
+  return null;
+}
+
 async function getPass(t, pageUrl) {
   var txt = await fetchRaw(BASE_URL + "/api/player-pass?t=" + t, Object.assign({}, API_HEADERS, { "Referer": pageUrl }));
   var j = JSON.parse(txt);
@@ -310,21 +386,31 @@ async function getStreamsAsync(tmdbId, type, season, episode) {
   TRACE = [];
   FAIL = null;
   try {
-    if (type !== "tv") {
-      trace("INICIO", "solo series; tipo '" + type + "' sin soporte");
+    var isMovie = type === "movie";
+    if (!isMovie && type !== "tv") {
+      trace("INICIO", "tipo '" + type + "' sin soporte");
       return finish([]);
     }
     var s = parseInt(season, 10) || 1;
     var e = parseInt(episode, 10) || 1;
-    trace("INICIO", "tmdb " + tmdbId + " T" + s + "E" + e);
+    trace("INICIO", "tmdb " + tmdbId + (isMovie ? " pelicula" : " T" + s + "E" + e));
 
-    var names = await getTitles(tmdbId);
-    if (!names.length) { fail("TMDB", "sin titulos"); return finish([]); }
-    trace("TMDB", names.join(" | "));
-
-    var page = await findEpisodePage(tmdbId, s, e, names);
-    if (!page) { fail("EPISODIO", "no se encontro la pagina del episodio con su token"); return finish([]); }
-    ok("EPISODIO", "token " + page.t.slice(0, 30));
+    var page;
+    if (isMovie) {
+      var info = await getMovieInfo(tmdbId);
+      if (!info.names.length) { fail("TMDB", "sin titulos"); return finish([]); }
+      trace("TMDB", info.names.join(" | ") + " (" + info.years.join("/") + ")");
+      page = await findMoviePage(tmdbId, info);
+      if (!page) { fail("PELICULA", "no se encontro la pagina de la pelicula con su token"); return finish([]); }
+      ok("PELICULA", "token " + page.t.slice(0, 30));
+    } else {
+      var names = await getTitles(tmdbId);
+      if (!names.length) { fail("TMDB", "sin titulos"); return finish([]); }
+      trace("TMDB", names.join(" | "));
+      page = await findEpisodePage(tmdbId, s, e, names);
+      if (!page) { fail("EPISODIO", "no se encontro la pagina del episodio con su token"); return finish([]); }
+      ok("EPISODIO", "token " + page.t.slice(0, 30));
+    }
 
     var pass;
     try {
@@ -335,7 +421,7 @@ async function getStreamsAsync(tmdbId, type, season, episode) {
       return finish([]);
     }
 
-    var serversUrl = API_URL + "/servers?tmdb=" + tmdbId + "&type=tv&season=" + s + "&episode=" + e + "&pass=" + encodeURIComponent(pass);
+    var serversUrl = API_URL + "/servers?tmdb=" + tmdbId + (isMovie ? "&type=movie" : "&type=tv&season=" + s + "&episode=" + e) + "&pass=" + encodeURIComponent(pass);
     var servers;
     try {
       var stxt = await fetchRaw(serversUrl, API_HEADERS);
@@ -372,6 +458,7 @@ exports._test = {
   slugify: slugify,
   extractPassToken: extractPassToken,
   extractSeriesSlugs: extractSeriesSlugs,
+  extractMovieSlugs: extractMovieSlugs,
   parseServers: parseServers,
   maxHeight: maxHeight,
   buildQuality: buildQuality
