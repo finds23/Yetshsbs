@@ -14,7 +14,7 @@
  * Poner DEBUG = false cuando todo funcione.
  */
 
-var VERSION = "1.2.0";
+var VERSION = "1.3.0";
 var DEBUG = true;
 
 var BASE_URL = "https://yetipelis.com";
@@ -147,7 +147,9 @@ function buildQuality(server, height) {
   var lang = LANG_LABELS[server.lang] || ("\uD83C\uDF10 " + server.lang);
   var tipo = server.type === "hls" ? "HLS" : "MP4";
   var modo = server.mode ? " \u00B7 " + server.mode : "";
-  return "\uD83D\uDCFA " + server.name + " (" + tipo + modo + ")\n" + qualityLabel(h) + " | WEB-DL\n" + lang;
+  // El numero de idioma va primero para que un orden alfabetico deje latino arriba
+  var rank = server.lang === "LAT" ? 1 : server.lang === "ESP" ? 2 : server.lang === "SUB" ? 3 : 4;
+  return rank + " " + lang + " \u00B7 " + server.name + "\n" + qualityLabel(h) + " | WEB-DL\n\uD83D\uDCFA " + tipo + modo;
 }
 
 // ---------- red ----------
