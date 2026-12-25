@@ -14,7 +14,7 @@
  * Poner DEBUG = false cuando todo funcione.
  */
 
-var VERSION = "1.1.0";
+var VERSION = "1.2.0";
 var DEBUG = true;
 
 var BASE_URL = "https://yetipelis.com";
@@ -375,6 +375,25 @@ async function resolveServer(server) {
   }
 }
 
+// Orden: latino, castellano, subtitulado y al final otros; dentro de cada idioma, mayor calidad primero
+var LANG_ORDER = { LAT: 0, ESP: 1, SUB: 2 };
+
+function sortStreams(streams) {
+  function langRank(st) {
+    for (var code in LANG_ORDER) if (st.quality.indexOf(LANG_LABELS[code]) !== -1) return LANG_ORDER[code];
+    return 3;
+  }
+  function height(st) {
+    var line = st.quality.split("\n")[1] || "";
+    if (line.indexOf("4K") === 0) return 2160;
+    return parseInt(line, 10) || 0;
+  }
+  // con empate se respeta el orden del sitio (indice original)
+  return streams.map(function (st, i) { return { st: st, i: i }; })
+    .sort(function (a, b) { return langRank(a.st) - langRank(b.st) || height(b.st) - height(a.st) || a.i - b.i; })
+    .map(function (x) { return x.st; });
+}
+
 function finish(streams) {
   if (streams.length === 0) return diagnostic(0);
   if (DEBUG) return streams.concat(diagnostic(streams.length));
@@ -442,7 +461,7 @@ async function getStreamsAsync(tmdbId, type, season, episode) {
     if (!servers.length) { fail("SERVIDORES", "ninguno pasa los filtros"); return finish([]); }
 
     var res = await Promise.all(servers.map(resolveServer));
-    var streams = res.filter(function (x) { return !!x; });
+    var streams = sortStreams(res.filter(function (x) { return !!x; }));
     return finish(streams);
   } catch (err) {
     fail("GENERAL", shortErr(err));
