@@ -11,11 +11,11 @@
  *  5. GET <servidor.video> -> {"type":"hls","url":"https://px1.moviemaster.lat/n/....m3u8"}
  *
  * MODO DIAGNOSTICO: con DEBUG = true se agrega una tarjeta "DIAGNOSTICO" con cada paso.
- * Poner DEBUG = false cuando todo funcione.
+ * Con DEBUG = false nunca sale, ni cuando no hay enlaces. Para revisar un fallo, ponerlo en true.
  */
 
-var VERSION = "1.3.0";
-var DEBUG = true;
+var VERSION = "1.3.2";
+var DEBUG = false;
 
 var BASE_URL = "https://yetipelis.com";
 var API_URL = "https://api-encrypted.moviemaster.lat";
@@ -397,7 +397,7 @@ function sortStreams(streams) {
 }
 
 function finish(streams) {
-  if (streams.length === 0) return diagnostic(0);
+  if (streams.length === 0) return DEBUG ? [].concat(diagnostic(0)) : [];
   if (DEBUG) return streams.concat(diagnostic(streams.length));
   return streams;
 }
